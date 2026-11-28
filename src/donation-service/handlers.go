@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -15,6 +16,11 @@ import (
 	"github.com/aws/aws-sdk-go/aws"
 	"github.com/aws/aws-sdk-go/aws/request"
 	"github.com/aws/aws-sdk-go/service/sqs"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	semconv "go.opentelemetry.io/otel/semconv/v1.26.0"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // Donation representa uma doacao.
@@ -99,7 +105,7 @@ func (a *App) ReadyHandler(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
 }
 
-func (a *App) applyChaos(w http.ResponseWriter) bool {
+func (a *App) applyChaos(w http.ResponseWriter, r *http.Request) bool {
 	a.chaosMu.RLock()
 	c := a.chaos
 	a.chaosMu.RUnlock()
@@ -108,6 +114,9 @@ func (a *App) applyChaos(w http.ResponseWriter) bool {
 	}
 	// #nosec G404 -- aleatoriedade nao criptografica (apenas injecao de falhas)
 	if c.ErrorRate > 0 && rand.Float64() < c.ErrorRate {
+		// Log com trace_id: permite ir do erro no Loki/Datadog Logs ao trace.
+		slog.ErrorContext(r.Context(), "erro ao processar doacao (falha injetada)", "method", r.Method, "chaos_error_rate", c.ErrorRate)
+		trace.SpanFromContext(r.Context()).SetStatus(codes.Error, "falha injetada (chaos)")
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "falha injetada (chaos)"})
 		return true
 	}
@@ -117,12 +126,12 @@ func (a *App) applyChaos(w http.ResponseWriter) bool {
 func (a *App) DonationHandler(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodPost:
-		if a.applyChaos(w) {
+		if a.applyChaos(w, r) {
 			return
 		}
 		a.createDonation(w, r)
 	case http.MethodGet:
-		if a.applyChaos(w) {
+		if a.applyChaos(w, r) {
 			return
 		}
 		a.listDonations(w, r)
@@ -157,10 +166,13 @@ func (a *App) createDonation(w http.ResponseWriter, r *http.Request) {
 	donationsAmount.Add(d.Amount)
 
 	if a.SQS != nil {
+		// O envio roda depois da resposta; o SpanContext da requisicao vai junto
+		// para o span do SQS ficar no mesmo trace.
+		parent := trace.SpanContextFromContext(r.Context())
 		a.wg.Add(1)
 		go func(d Donation) {
 			defer a.wg.Done()
-			a.sendNotificationEvent(d)
+			a.sendNotificationEvent(parent, d)
 		}(d)
 	}
 
@@ -222,7 +234,22 @@ func (a *App) ChaosHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 // sendNotificationEvent publica no SQS com retry exponencial simples.
-func (a *App) sendNotificationEvent(d Donation) {
+// Gera um span de produtor (SQS.SendMessage) filho da requisicao HTTP.
+func (a *App) sendNotificationEvent(parent trace.SpanContext, d Donation) {
+	ctx, span := otel.Tracer(serviceName).Start(
+		trace.ContextWithSpanContext(context.Background(), parent),
+		"SQS.SendMessage",
+		trace.WithSpanKind(trace.SpanKindProducer),
+		trace.WithAttributes(
+			semconv.MessagingSystemAWSSqs,
+			semconv.MessagingOperationTypePublish,
+			semconv.MessagingDestinationName(queueName(a.QueueURL)),
+			semconv.PeerService("aws.sqs"),
+			attribute.Int("donation.id", d.ID),
+		),
+	)
+	defer span.End()
+
 	body, _ := json.Marshal(d)
 	input := &sqs.SendMessageInput{
 		MessageBody: aws.String(string(body)),
@@ -230,17 +257,28 @@ func (a *App) sendNotificationEvent(d Donation) {
 	}
 	backoff := 200 * time.Millisecond
 	for attempt := 1; attempt <= 3; attempt++ {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		_, err := a.SQS.SendMessageWithContext(ctx, input)
+		reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		_, err := a.SQS.SendMessageWithContext(reqCtx, input)
 		cancel()
 		if err == nil {
 			sqsPublishTotal.WithLabelValues("success").Inc()
+			span.SetAttributes(attribute.Int("messaging.attempts", attempt))
 			return
 		}
-		slog.Warn("falha ao publicar evento SQS", "attempt", attempt, "error", err)
+		span.RecordError(err, trace.WithAttributes(attribute.Int("attempt", attempt)))
+		slog.WarnContext(ctx, "falha ao publicar evento SQS", "attempt", attempt, "error", err)
 		time.Sleep(backoff)
 		backoff *= 2
 	}
 	sqsPublishTotal.WithLabelValues("failure").Inc()
-	slog.Error("evento SQS descartado apos 3 tentativas", "donation_id", d.ID)
+	span.SetStatus(codes.Error, "evento descartado apos 3 tentativas")
+	slog.ErrorContext(ctx, "evento SQS descartado apos 3 tentativas", "donation_id", d.ID)
+}
+
+// queueName extrai o nome da fila da URL (.../123456789012/solidary-donations).
+func queueName(url string) string {
+	if i := strings.LastIndex(url, "/"); i >= 0 {
+		return url[i+1:]
+	}
+	return url
 }

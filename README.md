@@ -30,7 +30,19 @@ docker-compose.yaml      ambiente local (Postgres + LocalStack)
 
 ## Começo rápido
 
-- Local: `docker compose up -d --build && ./scripts/local/smoke-test.sh`
+- Local (serviços + LocalStack + observabilidade, ~1,2 GB de RAM):
+  ```bash
+  ./scripts/local/up.sh                      # sincroniza regras/dashboards do solidarytech-deploy e sobe o compose
+  BASE_URL=http://localhost:8080 ./scripts/local/smoke-test.sh
+  ```
+  | URL | O quê |
+  |---|---|
+  | http://localhost:8080 | gateway que imita o Ingress (`/ngo`, `/donation`, `/volunteer`) |
+  | http://localhost:3000 | Grafana (admin/admin): Golden Signals, SLO e FinOps |
+  | http://localhost:9090/alerts | Prometheus: regras de SLO e alertas |
+  | http://localhost:16686 | Jaeger: traces (substitui o Datadog localmente) |
+
+  O Prometheus usa as mesmas regras e o Grafana os mesmos dashboards do cluster. Eles são copiados de `solidarytech-deploy/k8s/observability` por `scripts/local/sync-observability.py`. Os painéis de CPU e memória por container (cAdvisor e kube-state-metrics) só têm dados no Kubernetes.
 - AWS: siga [`docs/DEPLOY.md`](docs/DEPLOY.md)
 
 ## Documentação

@@ -78,7 +78,7 @@ flowchart LR
 ## 4. AIOps: o que o Watchdog adiciona
 
 - Detecta **desvios do padrão** aprendido (sazonalidade por hora e dia) em latência, taxa de erro e hits de cada serviço do APM, sem limiar manual. Isso cobre o cenário de picos imprevisíveis citado pela diretoria.
-- Agrupa sintomas correlacionados em uma *story* com **causa provável** (ex.: aumento de latência no donation-service correlacionado ao span `postgresql` do RDS). Isso encurta o diagnóstico.
+- Agrupa sintomas correlacionados em uma *story* com **causa provável** (ex.: aumento de latência no donation-service correlacionado ao span `sql.conn.query` do PostgreSQL). Isso encurta o diagnóstico.
 - O monitor `[SolidaryTech] Watchdog - anomalia detectada (AIOps)` transforma cada story em alerta para o JSM e o Slack. A anomalia chega **antes** de o error budget se esgotar.
 - Configuração: o Watchdog é ativado automaticamente quando há dados de APM. O monitor fica em `terraform/datadog/main.tf`.
 

@@ -20,6 +20,10 @@ Todas as camadas declaram `default_tags` no provider AWS (`terraform/environment
 Pontos que costumam escapar e foram tratados:
 - **Instâncias EC2 e volumes EBS dos nodes:** o Auto Scaling do node group não herda `default_tags`. O launch template (`modules/eks`) propaga as tags via `tag_specifications` (instance, volume, network-interface).
 - **Bucket na região de DR:** provider `aws.dr` com as mesmas tags e mais `DRRole=secondary`.
+- **Load Balancers** (criados pelo Kubernetes para o ingress-nginx e o ArgoCD, fora do Terraform): anotação `service.beta.kubernetes.io/aws-load-balancer-additional-resource-tags` nos dois Services. Sem ela, ~US$ 36/mês ficariam fora do filtro `Project=SolidaryTech`.
+- **Log group do EKS** (`/aws/eks/solidarytech-eks/cluster`): criado pelo Terraform antes do cluster, com tags e retenção de 7 dias. Se a AWS criasse sozinha, ele nasceria sem tags e com retenção infinita.
+- **Repositórios ECR replicados em us-west-2:** `aws_ecr_repository_creation_template` aplica as tags nos repositórios que a replicação cria.
+- **Sem custo e sem tag:** o security group que o EKS cria para o cluster. Não entra no Cost Explorer, então não afeta o rateio.
 
 Mecanismos que garantem a política:
 - `tflint` com a regra `aws_resource_missing_tags` (Project, Environment, CostCenter) no workflow *Terraform CI*. O PR falha se faltar tag.
@@ -70,11 +74,11 @@ Preços públicos da AWS em us-east-1 (referência: [AWS Pricing Calculator](htt
 | SQS (até 1M req/mês grátis) | free tier | 0,00 |
 | ECR (~2 GB + réplica us-west-2) | 0,10 × 4 | 0,40 |
 | S3 DR us-west-2 (dumps a cada 15 min + Velero, ~3 GB) | storage + PUTs | 0,30 |
-| CloudWatch Logs (audit do EKS, ~5 GB) | 0,50 × 5 | 2,50 |
+| CloudWatch Logs (5 tipos de log do control plane, ~10 GB, retenção 7 dias) | 0,50 × 10 | 5,00 |
 | Transferência entre regiões (backups) | ~2 GB × 0,02 | 0,04 |
-| **Total base** | | **≈ 266** |
+| **Total base** | | **≈ 269** |
 | Pico de acesso (TV): +1 node por ~5 dias/mês | 0,0416 × 24 × 5 | +5,00 |
-| **Forecast com picos** | | **≈ 271** |
+| **Forecast com picos** | | **≈ 274** |
 | NAT Gateway (evitado por decisão de arquitetura) | 0,045 × 730 + dados | (economia de 32,85+) |
 | Datadog após o trial (APM, 3 hosts) | referência de lista | ~93 (fora do forecast AWS) |
 
@@ -84,9 +88,9 @@ Preços públicos da AWS em us-east-1 (referência: [AWS Pricing Calculator](htt
 
 | Mês | Cenário | US$ |
 |---|---|---|
-| 1 | baseline + rightsizing | 266 |
-| 2 | crescimento de 30% no tráfego (HPA absorve, sem novo node) | 271 |
-| 3 | com as otimizações da seção 4 (Spot + Graviton + 1 LB) | ~178 |
+| 1 | baseline + rightsizing | 269 |
+| 2 | crescimento de 30% no tráfego (HPA absorve, sem novo node) | 274 |
+| 3 | com as otimizações da seção 4 (Spot, Graviton sobre o preço Spot, 1 LB) | ~175 |
 
 ## 4. Recomendações de otimização nativas de nuvem
 

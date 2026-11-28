@@ -1,0 +1,9 @@
+apiVersion: 1
+providers:
+  - name: solidarytech
+    folder: SolidaryTech
+    type: file
+    allowUiUpdates: true
+    options:
+      # JSONs gerados por scripts/local/sync-observability.py
+      path: /var/lib/grafana/dashboards

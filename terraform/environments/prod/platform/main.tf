@@ -39,6 +39,19 @@ resource "aws_ecr_replication_configuration" "dr" {
   }
 }
 
+# Os repositorios de destino da replicacao sao criados pela propria AWS em
+# us-west-2. O template garante que eles nascam com as tags FinOps.
+resource "aws_ecr_repository_creation_template" "replication" {
+  count = var.enable_ecr_replication ? 1 : 0
+
+  prefix               = "ROOT"
+  description          = "Repositorios replicados para a regiao de DR"
+  applied_for          = ["REPLICATION"]
+  image_tag_mutability = "IMMUTABLE"
+
+  resource_tags = merge(local.finops_tags, { Service = "container-registry", DRRole = "secondary" })
+}
+
 variable "enable_ecr_replication" {
   description = "Replica imagens ECR para a regiao de DR (desligue se o Academy negar)"
   type        = bool

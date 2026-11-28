@@ -7,6 +7,14 @@ data "aws_iam_role" "lab_role" {
   name = var.iam_role_name
 }
 
+# Log group do control plane criado ANTES do cluster: se a AWS criar sozinha,
+# ele nasce sem as tags FinOps e com retencao infinita (custo crescente).
+resource "aws_cloudwatch_log_group" "cluster" {
+  name              = "/aws/eks/${var.cluster_name}/cluster"
+  retention_in_days = var.log_retention_days
+  tags              = { Service = "platform-eks" }
+}
+
 resource "aws_eks_cluster" "this" {
   name     = var.cluster_name
   version  = var.cluster_version
@@ -28,6 +36,8 @@ resource "aws_eks_cluster" "this" {
   enabled_cluster_log_types = var.cluster_log_types
 
   tags = { Name = var.cluster_name }
+
+  depends_on = [aws_cloudwatch_log_group.cluster]
 }
 
 # Launch template: tags propagadas para EC2/EBS (default_tags do provider

@@ -1,10 +1,10 @@
 version: "2"
+# misspell desligado: comentarios do projeto sao em portugues.
 linters:
   default: standard
   enable:
     - bodyclose
     - gosec
-    - misspell
   exclusions:
     presets:
       - std-error-handling

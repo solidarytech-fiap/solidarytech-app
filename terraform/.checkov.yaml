@@ -1,6 +1,7 @@
 # Checks ignorados com justificativa (AWS Academy / custo do ambiente academico).
 skip-check:
-  - CKV_AWS_338   # CloudWatch log retention >= 1 ano (custo)
+  - CKV_AWS_338   # CloudWatch log retention >= 1 ano (custo; usamos 7 dias)
+  - CKV_AWS_158   # CloudWatch Logs ja criptografa com chave gerenciada pela AWS; KMS CMK sem permissao no Academy
   - CKV_AWS_157   # RDS Multi-AZ (decisao FinOps documentada; donation recomendado em prod real)
   - CKV_AWS_161   # RDS IAM auth (sem IRSA no Academy)
   - CKV_AWS_118   # RDS enhanced monitoring (custo)

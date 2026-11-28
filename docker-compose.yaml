@@ -1,6 +1,10 @@
-# Ambiente local completo: 3 servicos + PostgreSQL + LocalStack (SQS/DynamoDB).
-#   podman compose up -d --build   (ou docker compose)
-#   curl localhost:8081/health ; curl localhost:8082/health ; curl localhost:8083/health
+# Ambiente local completo (espelha o cluster, sem Kubernetes):
+#   - 3 servicos + PostgreSQL + LocalStack (SQS/DynamoDB)
+#   - gateway nginx que imita o Ingress (/ngo, /donation, /volunteer)
+#   - observabilidade: OTel Collector, Prometheus (regras de SLO), Grafana
+#     (dashboards do cluster), Loki + Promtail (logs) e Jaeger (traces)
+#
+# Suba com ./scripts/local/up.sh (sincroniza regras/dashboards e roda o compose).
 name: solidarytech
 
 x-aws-local: &aws-local
@@ -9,7 +13,19 @@ x-aws-local: &aws-local
   AWS_ACCESS_KEY_ID: test
   AWS_SECRET_ACCESS_KEY: test
 
+# Mesmas variaveis OTEL_* dos Deployments Python do cluster.
+x-otel-python: &otel-python
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+  OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+  OTEL_TRACES_EXPORTER: otlp_proto_http
+  OTEL_METRICS_EXPORTER: none
+  OTEL_LOGS_EXPORTER: none
+  OTEL_PYTHON_LOG_CORRELATION: "true"
+  OTEL_PYTHON_FLASK_EXCLUDED_URLS: "health,ready,metrics"
+  OTEL_RESOURCE_ATTRIBUTES: deployment.environment=local,service.namespace=solidarytech,team=ngo-core
+
 services:
+  # ---------------------------------------------------------------- dados
   postgres:
     image: postgres:16-alpine
     environment:
@@ -38,12 +54,14 @@ services:
       interval: 5s
       retries: 20
 
+  # ---------------------------------------------------------------- servicos
   ngo-service:
     build: ./src/ngo-service
     environment:
+      <<: *otel-python
       PORT: "8081"
       DATABASE_URL: postgres://solidary:solidary@postgres:5432/ngo_db
-      OTEL_SDK_DISABLED: "true"
+      OTEL_SERVICE_NAME: ngo-service
     ports: ["8081:8081"]
     depends_on:
       postgres: { condition: service_healthy }
@@ -56,6 +74,9 @@ services:
       DATABASE_URL: postgres://solidary:solidary@postgres:5432/donation_db
       AWS_SQS_URL: http://localstack:4566/000000000000/solidary-donations
       CHAOS_TOKEN: local-chaos
+      OTEL_SERVICE_NAME: donation-service
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      OTEL_RESOURCE_ATTRIBUTES: deployment.environment=local,service.namespace=solidarytech,team=ngo-core
     ports: ["8082:8082"]
     depends_on:
       postgres: { condition: service_healthy }
@@ -64,11 +85,68 @@ services:
   volunteer-service:
     build: ./src/volunteer-service
     environment:
-      <<: *aws-local
+      <<: [*aws-local, *otel-python]
       PORT: "8083"
       AWS_DYNAMODB_TABLE: SolidaryTechVolunteers
       AWS_DYNAMODB_NGO_INDEX: ngo_id-index
-      OTEL_SDK_DISABLED: "true"
+      OTEL_SERVICE_NAME: volunteer-service
     ports: ["8083:8083"]
     depends_on:
       localstack: { condition: service_healthy }
+
+  # Imita o Ingress do cluster: BASE_URL=http://localhost:8080
+  gateway:
+    image: nginx:1.27-alpine
+    volumes:
+      - ./local/nginx.conf:/etc/nginx/nginx.conf:ro
+    ports: ["127.0.0.1:8080:8080"]
+    depends_on: [ngo-service, donation-service, volunteer-service]
+
+  # ---------------------------------------------------------------- observabilidade
+  # Mesmas versoes do cluster (kube-prometheus-stack 65.1.1, loki-stack 2.10.2).
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.160.0
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./local/otel-collector.yaml:/etc/otelcol/config.yaml:ro
+    depends_on: [jaeger]
+
+  jaeger:
+    image: jaegertracing/all-in-one:1.62.0
+    ports: ["127.0.0.1:16686:16686"]
+
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=2d
+      - --web.enable-lifecycle
+    volumes:
+      - ./local/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./local/generated/rules:/etc/prometheus/rules:ro
+    ports: ["127.0.0.1:9090:9090"]
+
+  loki:
+    image: grafana/loki:2.9.3
+    command: ["-config.file=/etc/loki/local-config.yaml"]
+
+  promtail:
+    image: grafana/promtail:2.9.3
+    command: ["-config.file=/etc/promtail/config.yaml"]
+    volumes:
+      - ./local/promtail.yaml:/etc/promtail/config.yaml:ro
+      # Podman rootless por padrao; com Docker: DOCKER_SOCK=/var/run/docker.sock
+      - ${DOCKER_SOCK:-${XDG_RUNTIME_DIR}/podman/podman.sock}:/var/run/docker.sock:ro
+    depends_on: [loki]
+
+  grafana:
+    image: grafana/grafana:11.2.2
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/slo-donation.json
+    volumes:
+      - ./local/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./local/generated/dashboards:/var/lib/grafana/dashboards:ro
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on: [prometheus, loki, jaeger]

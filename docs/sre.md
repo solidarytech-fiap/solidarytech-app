@@ -89,7 +89,7 @@ MTTR = tempo de detecção + tempo de diagnóstico + tempo de correção.
 |---|---|---|---|
 | Detecção | doador reclama nas redes sociais | **~2 a 5 min** | burn rate 14,4x com `for: 2m`; monitor Datadog `last_5m`; Watchdog detecta anomalia antes de violar o SLO |
 | Triagem | quem está de plantão? | imediata | JSM abre o incidente com severidade e notifica o Slack `#alerts` |
-| Diagnóstico | SSH e grep em logs | **~5 min** | trace distribuído (Datadog APM) mostra qual span falhou (RDS, SQS); logs JSON correlacionados por `trace_id` (Loki e Datadog Logs); dashboard Golden Signals |
+| Diagnóstico | SSH e grep em logs | **~5 min** | trace distribuído (Datadog APM) mostra qual span falhou (`sql.conn.query` no RDS, `SQS.SendMessage`); logs JSON correlacionados por `trace_id` (Loki e Datadog Logs); dashboard Golden Signals |
 | Correção | manual | **~1 a 2 min** | self-healing: webhook do Datadog dispara o `rollout restart` e a verificação de saúde (`self-healing.yml`); rollback = `git revert` da tag (ArgoCD) |
 | Prevenção de recorrência | - | - | post-mortem com action items (`postmortem-template.md`) |
 

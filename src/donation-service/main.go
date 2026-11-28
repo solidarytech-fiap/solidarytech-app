@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/XSAM/otelsql"
 	"github.com/aws/aws-sdk-go/aws"
 	"github.com/aws/aws-sdk-go/aws/session"
 	"github.com/aws/aws-sdk-go/service/sqs"
@@ -18,6 +19,7 @@ import (
 	"github.com/joho/godotenv"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	semconv "go.opentelemetry.io/otel/semconv/v1.26.0"
 )
 
 const serviceName = "donation-service"
@@ -116,7 +118,17 @@ func main() {
 }
 
 func openDB(url string) (*sql.DB, error) {
-	db, err := sql.Open("pgx", url)
+	// otelsql: cada query vira um span filho da requisicao HTTP (aparece no
+	// Jaeger/Datadog como chamada ao PostgreSQL). Ping (readiness) e iteracao
+	// de linhas nao geram spans para reduzir ruido.
+	db, err := otelsql.Open("pgx", url,
+		otelsql.WithAttributes(semconv.DBSystemPostgreSQL),
+		otelsql.WithSpanOptions(otelsql.SpanOptions{
+			OmitRows:             true,
+			OmitConnResetSession: true,
+			OmitConnectorConnect: true,
+		}),
+	)
 	if err != nil {
 		return nil, err
 	}

@@ -29,6 +29,12 @@ variable "cluster_log_types" {
   default     = ["api", "audit", "authenticator", "controllerManager", "scheduler"]
 }
 
+variable "log_retention_days" {
+  description = "Retencao dos logs do control plane no CloudWatch (FinOps)"
+  type        = number
+  default     = 7
+}
+
 variable "instance_types" {
   type    = list(string)
   default = ["t3.medium"]

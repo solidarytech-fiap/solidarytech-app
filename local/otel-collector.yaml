@@ -1,0 +1,44 @@
+# OTel Collector local: mesmo pipeline do cluster (k8s/apps/12-otel-collector.yaml),
+# sem o processor k8sattributes. Traces vao para o Jaeger (substitui o Datadog
+# localmente) e viram metricas RED (spanmetrics) expostas ao Prometheus.
+receivers:
+  otlp:
+    protocols:
+      grpc: { endpoint: 0.0.0.0:4317 }
+      http: { endpoint: 0.0.0.0:4318 }
+
+processors:
+  memory_limiter: { check_interval: 1s, limit_mib: 200, spike_limit_mib: 50 }
+  batch: { send_batch_size: 512, timeout: 5s }
+  resource:
+    attributes:
+      - { key: deployment.environment, value: local, action: upsert }
+
+connectors:
+  spanmetrics:
+    histogram:
+      explicit:
+        buckets: [10ms, 50ms, 100ms, 300ms, 500ms, 1s, 2s]
+    dimensions:
+      - name: http.response.status_code
+
+exporters:
+  otlp/jaeger:
+    endpoint: jaeger:4317
+    tls: { insecure: true }
+  prometheus:
+    endpoint: 0.0.0.0:8889
+    resource_to_telemetry_conversion: { enabled: true }
+  debug:
+    verbosity: basic
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, resource, batch]
+      exporters: [otlp/jaeger, spanmetrics, debug]
+    metrics:
+      receivers: [otlp, spanmetrics]
+      processors: [memory_limiter, resource, batch]
+      exporters: [prometheus]

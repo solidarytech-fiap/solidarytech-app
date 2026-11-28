@@ -1,0 +1,30 @@
+# Prometheus local. Os labels estaticos (namespace, service) reproduzem os que
+# o ServiceMonitor adiciona no cluster, para que as MESMAS queries dos
+# dashboards e das regras de SLO funcionem aqui.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+# Gerado por scripts/local/sync-observability.py a partir dos PrometheusRule
+# do repo solidarytech-deploy (fonte unica das regras).
+rule_files:
+  - /etc/prometheus/rules/*.yaml
+
+scrape_configs:
+  - job_name: solidarytech
+    static_configs:
+      - targets: ["ngo-service:8081"]
+        labels: { namespace: solidarytech, service: ngo-service }
+      - targets: ["donation-service:8082"]
+        labels: { namespace: solidarytech, service: donation-service }
+      - targets: ["volunteer-service:8083"]
+        labels: { namespace: solidarytech, service: volunteer-service }
+
+  - job_name: otel-collector
+    static_configs:
+      - targets: ["otel-collector:8889"]
+        labels: { namespace: observability }
+
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]

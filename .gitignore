@@ -35,3 +35,6 @@ Thumbs.db
 dist/
 build/
 coverage.*
+
+# Ambiente local (gerado por scripts/local/sync-observability.py)
+local/generated/

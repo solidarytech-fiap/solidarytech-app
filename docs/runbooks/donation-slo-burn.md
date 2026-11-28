@@ -17,7 +17,7 @@
 | Chaos ativo (demo) | `./scripts/chaos.sh off` ou rollout restart |
 
 ## 3. Diagnosticar
-- Datadog APM > `donation-service` > Traces com `status:error`. Ver qual span falhou (`postgresql`, `sqs.SendMessage`).
+- Datadog APM > `donation-service` > Traces com `status:error`. Ver qual span falhou: `sql.conn.query` (PostgreSQL) ou `SQS.SendMessage`.
 - Loki: `{namespace="solidarytech", app="donation-service"} |= "error" | json`
 - Correlação: copie o `trace_id` do log e busque no APM.
 
