@@ -32,6 +32,10 @@ jobs:
       - uses: terraform-linters/setup-tflint@v4
       - name: tflint (inclui politica de tags FinOps)
         working-directory: terraform/environments/prod/${{ matrix.layer }}
+        env:
+          # Autentica o download do plugin aws: sem token, os 6 jobs da matriz
+          # estouram o limite de requisicoes anonimas da API do GitHub.
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           tflint --init --config "$GITHUB_WORKSPACE/terraform/.tflint.hcl"
           # Notice (tags via modulo) nao falha; Warning+ falha (ex: required_version ausente).
