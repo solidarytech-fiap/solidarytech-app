@@ -86,9 +86,89 @@ jobs:
     with: { layer: security, action: destroy }
     secrets: inherit
 
+  # Recursos criados pela AWS ou pelo Kubernetes, fora do Terraform. Sem esta
+  # limpeza eles continuam cobrando e a VPC nao pode ser destruida.
+  cleanup-aws:
+    name: Remover recursos criados fora do Terraform
+    needs: [guard, compute, platform, data]
+    if: always() && needs.guard.result == 'success'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: us-east-1
+
+      - name: Load Balancers e security groups do cluster (fallback do cleanup-k8s)
+        run: |
+          CLUSTER=solidarytech-eks
+          VPC=$(aws ec2 describe-vpcs --filters Name=tag:Name,Values=solidarytech-vpc --query 'Vpcs[0].VpcId' --output text)
+          [ "$VPC" = "None" ] && { echo "VPC ja removida"; exit 0; }
+          for arn in $(aws elbv2 describe-load-balancers --query "LoadBalancers[?VpcId=='$VPC'].LoadBalancerArn" --output text); do
+            echo "removendo ELBv2 $arn"; aws elbv2 delete-load-balancer --load-balancer-arn "$arn"
+          done
+          for name in $(aws elb describe-load-balancers --query "LoadBalancerDescriptions[?VPCId=='$VPC'].LoadBalancerName" --output text); do
+            echo "removendo ELB classico $name"; aws elb delete-load-balancer --load-balancer-name "$name"
+          done
+          sleep 60   # ENIs dos ELBs levam um tempo para sumir
+          for sg in $(aws ec2 describe-security-groups --filters Name=vpc-id,Values=$VPC Name=tag-key,Values=kubernetes.io/cluster/$CLUSTER --query 'SecurityGroups[].GroupId' --output text); do
+            echo "removendo SG $sg"; aws ec2 delete-security-group --group-id "$sg" || true
+          done
+
+      - name: Log groups do RDS (criados pela AWS, retencao infinita)
+        run: |
+          for lg in $(aws logs describe-log-groups --log-group-name-prefix /aws/rds/instance/solidarytech- --query 'logGroups[].logGroupName' --output text); do
+            echo "removendo $lg"; aws logs delete-log-group --log-group-name "$lg"
+          done
+
+      - name: Repositorios ECR replicados em us-west-2
+        run: |
+          for repo in ngo-service donation-service volunteer-service; do
+            aws ecr delete-repository --repository-name "$repo" --region us-west-2 --force >/dev/null 2>&1 \
+              && echo "removido us-west-2/$repo" || echo "us-west-2/$repo nao existe"
+          done
+
   networking:
-    needs: [guard, compute, platform, data, security]
+    needs: [guard, compute, platform, data, security, cleanup-aws]
     if: always() && needs.guard.result == 'success'
     uses: ./.github/workflows/reusable-terraform.yml
     with: { layer: networking, action: destroy }
     secrets: inherit
+
+  verify:
+    name: Conferir sobras (recursos que ainda cobram)
+    needs: [guard, networking]
+    if: always() && needs.guard.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: us-east-1
+      - name: Inventario dos recursos que geram custo
+        run: |
+          {
+            echo "### Sobras apos o destroy"
+            echo "| Recurso | us-east-1 | us-west-2 |"
+            echo "|---|---|---|"
+            row() { echo "| $1 | $2 | $3 |"; }
+            c() { "$@" 2>/dev/null | wc -w; }
+            row "EKS clusters"     "$(c aws eks list-clusters --query clusters --output text)" "$(c aws eks list-clusters --region us-west-2 --query clusters --output text)"
+            row "EC2 em execucao"  "$(c aws ec2 describe-instances --filters Name=instance-state-name,Values=pending,running --query 'Reservations[].Instances[].InstanceId' --output text)" "$(c aws ec2 describe-instances --region us-west-2 --filters Name=instance-state-name,Values=pending,running --query 'Reservations[].Instances[].InstanceId' --output text)"
+            row "RDS"              "$(c aws rds describe-db-instances --query 'DBInstances[].DBInstanceIdentifier' --output text)" "$(c aws rds describe-db-instances --region us-west-2 --query 'DBInstances[].DBInstanceIdentifier' --output text)"
+            row "Load Balancers"   "$(( $(c aws elbv2 describe-load-balancers --query 'LoadBalancers[].LoadBalancerArn' --output text) + $(c aws elb describe-load-balancers --query 'LoadBalancerDescriptions[].LoadBalancerName' --output text) ))" "-"
+            row "NAT Gateways"     "$(c aws ec2 describe-nat-gateways --filter Name=state,Values=available,pending --query 'NatGateways[].NatGatewayId' --output text)" "-"
+            row "Elastic IPs"      "$(c aws ec2 describe-addresses --query 'Addresses[].AllocationId' --output text)" "-"
+            row "Volumes EBS"      "$(c aws ec2 describe-volumes --query 'Volumes[].VolumeId' --output text)" "$(c aws ec2 describe-volumes --region us-west-2 --query 'Volumes[].VolumeId' --output text)"
+            row "Repositorios ECR" "$(c aws ecr describe-repositories --query 'repositories[].repositoryName' --output text)" "$(c aws ecr describe-repositories --region us-west-2 --query 'repositories[].repositoryName' --output text)"
+            row "Tabelas DynamoDB" "$(c aws dynamodb list-tables --query TableNames --output text)" "-"
+            row "Buckets S3 (inclui o de state, que fica de proposito)" "$(c aws s3api list-buckets --query 'Buckets[?starts_with(Name, `solidarytech`)].Name' --output text)" "-"
+            echo
+            echo "Esperado: tudo 0, exceto 1 bucket S3 (o de state, que persiste entre sessoes por design)."
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat "$GITHUB_STEP_SUMMARY"
