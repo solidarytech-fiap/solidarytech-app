@@ -2,23 +2,54 @@
 
 Atualize a cada sessão do AWS Academy (o ambiente é destruído entre sessões).
 
+**Última validação completa na AWS:** 02/12/2026, conta `142190180974`, laboratório do AWS Academy. Ambiente destruído ao final (ver "Destroy").
+
 | Fase | Status | Evidência coletada |
 |---|---|---|
-| 0. Bootstrap (bucket de state, PAT, org secrets) | [x] bucket e 5 secrets; falta GITOPS_TOKEN | bucket `solidarytech-tfstate-142190180974` |
-| 1. Terraform Apply verde (6 camadas) | [ ] | |
-| 2. CI dos 3 serviços verde, imagens no ECR | [ ] | |
-| 3. ArgoCD: todas as Applications Synced/Healthy | [ ] | |
-| 4. Smoke test via Ingress | [ ] | |
-| 5. Dashboards Grafana com dados (Golden, SLO, FinOps) | [ ] | |
-| 6. Velero: backups no S3 us-west-2 + DR Drill com RTO medido | [ ] | |
-| 7. pg_dump a cada 15 min no S3 us-west-2 | [ ] | |
-| 8. Rightsizing com dados reais (commit no overlay) | [ ] | |
-| 9. Datadog: APM, Service Map, Watchdog, SLOs, monitores | [ ] | |
-| 10. JSM + Slack + self-healing ponta a ponta | [ ] | |
+| 0. Bootstrap (bucket de state, PAT, org secrets) | [x] | bucket `solidarytech-tfstate-142190180974`; 6 secrets na org; Preflight verde |
+| 1. Terraform Apply verde (6 camadas) | [x] | todas de primeira, incluindo o Budget (FinOps) |
+| 2. CI dos 3 serviços verde, imagens no ECR | [x] | testes, lint, SAST, SCA, Trivy e push; GitOps atualizou o overlay |
+| 3. ArgoCD: todas as Applications Synced/Healthy | [x] | 12/12 |
+| 4. Smoke test via Ingress | [x] | 8/8 pelo Load Balancer público; dados no RDS, SQS e DynamoDB |
+| 5. Dashboards Grafana com dados (Golden, SLO, FinOps) | [x] | 32/32 painéis com dados (conferido pela API do Grafana) |
+| 6. Velero: backups no S3 us-west-2 + DR Drill com RTO medido | [x] | backups horários no bucket de DR; **drill com RTO de 50 s** |
+| 7. pg_dump a cada 15 min no S3 us-west-2 | [x] | `latest.dump` de donation_db e ngo_db no bucket de DR |
+| 8. Rightsizing com dados reais (commit no overlay) | [ ] relatório gerado com 3 h; não aplicado | ver docs/finops.md, seção 2 |
+| 9. Datadog: APM, Service Map, Watchdog, SLOs, monitores | [ ] semana 7 | |
+| 10. JSM + Slack + self-healing ponta a ponta | [~] self-healing validado manualmente; falta JSM/Slack | MTTR da automação ~32 s |
 | 11. Vídeo gravado | [ ] | |
-| 12. Relatório PDF | [ ] | |
+| 12. Relatório PDF | [ ] | os números abaixo já estão no docs/relatorio.md |
 
-## Pendências conhecidas para validar no primeiro deploy
-- Confirmar que o Learner Lab permite: EKS 1.36, launch template com IMDSv2, `aws_ecr_replication_configuration` (senão `enable_ecr_replication=false`) e Budgets (camada finops com `continue-on-error`).
-- Confirmar o nome das métricas `trace.*` no Datadog (`trace_operation` em `terraform/datadog/variables.tf`).
-- Build local com podman: falta `subuid/subgid` para o usuário (`sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 $USER && podman system migrate`). O CI usa docker e não depende disso.
+## Números medidos em 02/12/2026
+
+Estes números ainda não têm print. Refaça as demos com a tela gravando na sessão do vídeo.
+
+| Medida | Valor | Como foi medido |
+|---|---|---|
+| Recursos com tags FinOps | **57 recursos, 0 fora da política** (us-east-1 e us-west-2) | `scripts/check-tags.sh` |
+| Pods no cluster | 35 rodando (4 da aplicação, 31 da plataforma) | `kubectl get pods -A` |
+| Uso real dos nodes (3x t3.medium) | CPU 2-9%, memória 18-54% | `kubectl top nodes` |
+| Demo de chaos (30% de erros no donation-service) | disponibilidade 5m caiu para **73%**, burn rate 1h chegou a **163x** | Prometheus, recording rules de SLO |
+| Alertas disparados na demo | `DonationSLOAvailabilityBurnRate1h` e `ServiceHighErrorRate` | Prometheus `/alerts` |
+| MTTR da automação (self-healing) | **~32 s** do disparo ao health check; erros de 12/40 para **0/40** requisições | workflow Self-Healing |
+| Correlação log -> trace | **333** logs de erro com `trace_id` no Loki durante a demo | Loki |
+| DR drill (perda do namespace) | **RTO de 50 s** (32 s apagando, 18 s restaurando); meta do PCN: 30 min | workflow DR Drill |
+| Dados após o drill | preservados (doações continuam no RDS) | `GET /donation/donations` |
+| Destroy | **59 recursos destruídos** em ~12 min; inventário final 0 em tudo, exceto o bucket de state | workflow Terraform Destroy |
+
+## Problemas encontrados na validação (e corrigidos)
+
+| Problema | Correção |
+|---|---|
+| SCP do Academy nega `s3:GetBucketObjectLockConfiguration`; o recurso `aws_s3_bucket` falha em todo plan | módulo `s3-bucket` (bucket criado pela AWS CLI dentro do Terraform) |
+| Troca de laboratório mudou o ID da conta | nenhum ID fixo: `academy-guard` valida o Arn `voclabs`; nomes derivados da conta ativa |
+| Builds simultâneos davam conflito no commit de GitOps | `reusable-gitops`: concurrency group e edição reaplicada sobre o main atual |
+| `check-tags.sh` acusava 16 recursos fora da política sem estarem | separador `|` no lugar de tab |
+| Alerta de backup ficava disparado para sempre por falhas antigas no histórico | `DRBackupRPOAtRisk`, baseado no tempo desde o último backup bem-sucedido |
+| Painel de 5xx mostrava "No data" quando não havia erros | query devolve 0% sem erros |
+| Sessão do Learner Lab encerra sozinha (~4 h) e nega todas as chamadas (`voc-cancel-cred`) | renovar credenciais e rodar `scripts/local/sync-session.sh`; os recursos continuam existindo |
+
+## Pendências
+- Rightsizing: aplicar os valores do `rightsizing-report.sh` com pelo menos 1 dia de métricas (com 3 h, o limite sugerido de 31 MiB no donation é arriscado).
+- Datadog (semana 7): confirmar o nome das métricas `trace.*` (`trace_operation` em `terraform/datadog/variables.tf`).
+- Decisões em aberto: tracing entre serviços, como mostrar o error budget no vídeo, divisão de tempo do vídeo, prefix delegation (2 nodes em vez de 3).

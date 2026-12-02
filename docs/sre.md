@@ -95,6 +95,19 @@ MTTR = tempo de detecção + tempo de diagnóstico + tempo de correção.
 
 Medição: o MTTR de cada incidente vem da linha do tempo do JSM (abertura até resolução) e do resumo do job de self-healing. Evidência da demo: chaos (`scripts/chaos.sh`), alerta, rollout, recuperação, com os horários de cada etapa no resumo do workflow.
 
+**Resultado medido no EKS (02/12/2026), 30% de erros injetados no donation-service:**
+
+| Medida | Valor |
+|---|---|
+| Disponibilidade (janela de 5 min) no pior momento | 73% |
+| Burn rate 1h no pior momento | 163x (o alerta de página dispara a partir de 14,4x) |
+| Alertas disparados | `DonationSLOAvailabilityBurnRate1h` e `ServiceHighErrorRate` |
+| Correção automática (self-healing, do disparo ao health check) | ~32 s |
+| Erros após a correção | 0 de 40 requisições (antes: 12 de 40) |
+| Logs de erro com `trace_id` no Loki | 333 (correlação log -> trace) |
+
+A detecção pelo Datadog e o ciclo JSM/Slack entram na semana 7, e completam a medição do MTTR de ponta a ponta.
+
 ## 5. Demonstração (roteiro)
 
 1. `BASE_URL=http://<elb> ./scripts/load-test.sh` para gerar tráfego. Dashboard SLO com budget em ~100%.

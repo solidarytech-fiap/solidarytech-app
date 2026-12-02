@@ -66,7 +66,16 @@ Opção do enunciado implementada: **Opção A (Velero com backup cross-region p
 | Restore de banco | mensal | `scripts/dr-restore-db.sh` em banco temporário | contagem de doações confere |
 | Failover regional (C6) | semestral | runbook `dr-regional-failover.md` | doação aceita em us-west-2 |
 
-Resultado do último drill: *preencher com o resumo do workflow (RTO medido, horário do backup usado)*.
+Resultado do último drill (02/12/2026, cenário C5, workflow `DR Drill`):
+
+| Etapa | Duração |
+|---|---|
+| Backup sob demanda do namespace `solidarytech` para o S3 em us-west-2 | 7 s |
+| Desastre simulado: namespace apagado inteiro | 32 s |
+| Restore pelo Velero até os 3 serviços saudáveis | 18 s |
+| **RTO medido** (do início do desastre aos serviços respondendo) | **50 s** (meta: 30 min) |
+
+As doações continuaram no RDS, porque ficam fora do cluster, e o ArgoCD reassumiu o controle (auto-sync reativado) ao final.
 
 ## 7. Riscos residuais e roadmap
 

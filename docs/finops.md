@@ -45,6 +45,18 @@ Mecanismos que garantem a política:
 4. Os novos valores entram por **commit** no overlay `k8s/overlays/prod/kustomization.yaml` (patches de `resources`). O ArgoCD aplica. O histórico do Git é a trilha de auditoria.
 5. O dashboard Grafana **SolidaryTech - FinOps (Rightsizing)** mostra request vs uso, ociosidade e custo alocado por namespace. Prints de antes e depois vão para o relatório.
 
+### Primeira medição real (02/12/2026, janela de 3 h no EKS, com carga e incidente simulado)
+
+| Container | CPU p95 | Request CPU atual | Sugerido | Mem p95 | Request mem atual | Sugerido | Limit mem sugerido |
+|---|---|---|---|---|---|---|---|
+| donation-service | 3m | 50m | 10m | 16Mi | 48Mi | 21Mi | 31Mi |
+| ngo-service | 18m | 30m | 24m | 70Mi | 128Mi | 91Mi | 136Mi |
+| volunteer-service | 13m | 30m | 17m | 94Mi | 128Mi | 123Mi | 184Mi |
+
+A estimativa inicial estava próxima nos serviços Python e folgada no donation-service. Os valores ainda não foram aplicados: 3 h é pouco, e um limite de 31 MiB no donation pode causar OOMKill em um pico fora da janela. Aplicar com pelo menos 1 dia de métricas.
+
+Nos nodes, o uso real ficou em CPU 2-9% e memória 18-54% (3x t3.medium). O que segura os 3 nodes é o limite de 17 pods por node do t3.medium (35 pods no cluster), não CPU nem memória. Ver a recomendação de prefix delegation abaixo.
+
 ### Resultado (preencher com a saída do `rightsizing-report.sh`)
 
 | Container | Request CPU antes | Request CPU depois | Request mem antes | Request mem depois | Limit mem depois |
@@ -104,6 +116,8 @@ Preços públicos da AWS em us-east-1 (referência: [AWS Pricing Calculator](htt
 | 6 | Já aplicado: DynamoDB on-demand, lifecycle ECR (10 imagens), S3 IA após 30 dias e expiração em 90, SQS long polling, gateway endpoints S3/DynamoDB gratuitos, sem NAT | - | - |
 
 **Recomendação prioritária:** a nº 1 (Spot). É uma linha de Terraform e corta ~22% do custo total.
+
+**Recomendação baseada na medição de 02/12/2026: prefix delegation no VPC CNI.** O cluster usou só 2-9% de CPU e 18-54% de memória nos 3 nodes, mas está no limite de pods (15/17 e 14/17 em dois nodes). Com prefix delegation, o limite do t3.medium sobe de 17 para 110 pods por node, o que viabiliza 2 nodes em vez de 3: **-US$ 30/mês (~11% do forecast)**. Ainda não aplicado.
 
 ## 5. Evidências para o relatório
 
