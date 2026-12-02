@@ -20,7 +20,11 @@ module "backup_bucket" {
   source    = "../../../modules/s3-backup"
   providers = { aws = aws.dr }
 
-  bucket_name = "${var.name}-dr-backups-${data.aws_caller_identity.current.account_id}"
+  # Nome do bucket global e precisa ser unico. Como pode mudar o laboratorio
+  # (muda a conta), derivamos de um hash curto da conta ativa. O workflow
+  # 'Install ArgoCD' grava este nome no SSM; o Application do Velero e
+  # parametrizado a partir do SSM, entao o manifesto no Git nao fica fixo.
+  bucket_name = "${var.name}-fiap-dr-backups-${substr(sha256(data.aws_caller_identity.current.account_id), 0, 10)}"
 }
 
 # DR: replica todas as imagens para a regiao secundaria. Se us-east-1 cair,
@@ -78,4 +82,8 @@ output "backup_bucket" {
 
 output "backup_bucket_region" {
   value = var.dr_region
+}
+
+module "academy_guard" {
+  source = "../../../modules/academy-guard"
 }

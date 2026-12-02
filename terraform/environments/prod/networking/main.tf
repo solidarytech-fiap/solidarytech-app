@@ -38,3 +38,7 @@ output "private_subnet_ids" {
 output "nat_enabled" {
   value = module.vpc.nat_enabled
 }
+
+module "academy_guard" {
+  source = "../../../modules/academy-guard"
+}

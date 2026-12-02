@@ -84,12 +84,21 @@ jobs:
       - name: Push (tag = commit SHA, imutavel)
         if: inputs.push
         id: meta
+        env:
+          REPO: ${{ inputs.image-name }}
+          TAG: ${{ github.sha }}
         run: |
-          IMAGE="${{ steps.ecr.outputs.registry }}/${{ inputs.image-name }}"
-          docker tag ${{ inputs.image-name }}:${{ github.sha }} "$IMAGE:${{ github.sha }}"
-          docker push "$IMAGE:${{ github.sha }}"
+          IMAGE="${{ steps.ecr.outputs.registry }}/$REPO"
           echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
-          echo "Publicado: \`$IMAGE:${{ github.sha }}\`" >> "$GITHUB_STEP_SUMMARY"
+          # Repositorio IMMUTABLE: se este SHA ja foi publicado (re-run do
+          # pipeline sem commit novo), o push seria recusado. Reaproveita a imagem.
+          if aws ecr describe-images --repository-name "$REPO" --image-ids imageTag="$TAG" >/dev/null 2>&1; then
+            echo "Imagem \`$IMAGE:$TAG\` ja existe no ECR - push ignorado" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          docker tag "$REPO:$TAG" "$IMAGE:$TAG"
+          docker push "$IMAGE:$TAG"
+          echo "Publicado: \`$IMAGE:$TAG\`" >> "$GITHUB_STEP_SUMMARY"
 
   gitops:
     name: Atualizar tag no solidarytech-deploy

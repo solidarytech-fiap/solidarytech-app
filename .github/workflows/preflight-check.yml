@@ -33,8 +33,16 @@ jobs:
           aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
           aws-region: us-east-1
 
-      - name: Credenciais AWS validas (nao expiradas)
-        run: aws sts get-caller-identity
+      - name: Credenciais AWS validas e sao do Academy
+        run: |
+          ARN=$(aws sts get-caller-identity --query Arn --output text)
+          echo "arn: $ARN"
+          # Trava igual a do Terraform (modules/academy-guard). Evita que um
+          # perfil corporativo ativo por engano vire o alvo do deploy.
+          if ! echo "$ARN" | grep -q "assumed-role/voclabs/"; then
+            echo "::error::Credencial fora do AWS Academy ($ARN). Atualize ~/.aws/credentials [aws_fiap] e os secrets AWS_* da org."
+            exit 1
+          fi
 
       - name: Bucket de state acessivel
         run: aws s3api head-bucket --bucket "${{ secrets.TF_STATE_BUCKET }}"

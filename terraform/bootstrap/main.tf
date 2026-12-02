@@ -63,3 +63,7 @@ output "state_bucket" {
   description = "Use como secret TF_STATE_BUCKET no GitHub"
   value       = aws_s3_bucket.state.id
 }
+
+module "academy_guard" {
+  source = "../modules/academy-guard"
+}

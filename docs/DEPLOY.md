@@ -2,6 +2,17 @@
 
 Tempo total estimado: ~60 min (a maior parte é espera do EKS e do RDS).
 
+## Antes de tudo: o perfil AWS certo
+
+Esta máquina tem vários perfis AWS, e o `[default]` aponta para uma conta corporativa. Todos os comandos locais deste guia precisam usar o perfil do Academy. Rode em **todo terminal novo**:
+```bash
+export AWS_PROFILE=aws_fiap
+aws sts get-caller-identity --query '[Account,Arn]' --output text
+```
+A saída precisa mostrar um Arn com **`assumed-role/voclabs/`**. Se mostrar outro Arn, ou o erro `ExpiredToken`, **pare** e atualize o perfil `[aws_fiap]` em `~/.aws/credentials` (passo 1). O número da conta pode mudar a cada laboratório — o `voclabs` é o que identifica o Academy.
+
+Como proteção extra, o Terraform e o workflow Preflight têm uma verificação: recusam rodar se o Arn não contém `voclabs`. Então, mesmo se você errar o `export`, nada é aplicado em outra conta.
+
 ## 0. Uma vez só (persiste entre sessões)
 
 ### 0.1 Token do gh com escopo para workflows e secrets da org
@@ -11,10 +22,14 @@ gh auth refresh -h github.com -s workflow,admin:org
 
 ### 0.2 Bucket do Terraform state
 ```bash
+export AWS_PROFILE=aws_fiap            # ver "Antes de tudo"
 cd terraform/bootstrap
-terraform init && terraform apply      # anote o output state_bucket
+terraform init
+terraform plan                         # deve listar 4 recursos a criar (bucket, versionamento, criptografia, bloqueio público)
+terraform apply
+terraform output -raw state_bucket     # usado no passo 0.4
 ```
-O state do bootstrap é local (`terraform.tfstate`, no .gitignore). Guarde-o e não apague.
+O state do bootstrap é local (`terraform.tfstate`, no .gitignore). Guarde-o e não apague. Se o bucket já existir de uma sessão anterior, o `plan` mostra "No changes": é só seguir.
 
 ### 0.3 PAT para GitOps (CI -> repo deploy)
 GitHub > Settings > Developer settings > Fine-grained token:
@@ -26,37 +41,45 @@ GitHub > Settings > Developer settings > Fine-grained token:
 
 ```bash
 ORG=solidarytech-fiap
-gh secret set TF_STATE_BUCKET --org $ORG --visibility all --body "solidarytech-tfstate-211125582187"
-gh secret set GITOPS_TOKEN    --org $ORG --visibility all --body "<PAT do passo 0.3>"
+gh secret set TF_STATE_BUCKET --org $ORG --visibility all --body "$(terraform -chdir=terraform/bootstrap output -raw state_bucket)"
+gh secret set GITOPS_TOKEN    --org $ORG --visibility all     # cole o PAT do passo 0.3 quando pedir (não fica no histórico do shell)
 gh secret set BUDGET_EMAILS   --org $ORG --visibility all --body '["seu-email@exemplo.com"]'
+gh secret list --org $ORG                                      # confere os 3 nomes
 ```
+O `BUDGET_EMAILS` precisa estar no formato de lista, com colchetes e aspas duplas, porque vira uma variável `list(string)` do Terraform.
 
 ## 1. Início de cada sessão do AWS Academy
 
-As credenciais expiram a cada sessão. Copie o bloco de **AWS Details > AWS CLI** para `~/.aws/credentials` e depois:
+As credenciais expiram a cada sessão (cerca de 4 h).
+
+1. No Learner Lab, abra **AWS Details > AWS CLI > Show** e copie as 3 linhas de chave.
+2. Em `~/.aws/credentials`, substitua as 3 linhas **abaixo de `[aws_fiap]`**. O bloco copiado vem com o cabeçalho `[default]`: não cole esse cabeçalho, senão as credenciais vão para o perfil errado.
+3. Rode o script, que valida a credencial, atualiza os 3 secrets `AWS_*` na org e dispara o Preflight:
 ```bash
-ORG=solidarytech-fiap
-gh secret set AWS_ACCESS_KEY_ID     --org $ORG --visibility all --body "$(aws configure get aws_access_key_id)"
-gh secret set AWS_SECRET_ACCESS_KEY --org $ORG --visibility all --body "$(aws configure get aws_secret_access_key)"
-gh secret set AWS_SESSION_TOKEN     --org $ORG --visibility all --body "$(aws configure get aws_session_token)"
+./scripts/local/sync-session.sh
 ```
-Rode o workflow **Preflight Check** (`solidarytech-app` > Actions). Ele precisa ficar todo verde.
+Ele termina em ~30 s, e a última linha é o resultado do Preflight. Se ele falhar, pare e corrija.
 
 ## 2. Infraestrutura (Terraform)
 Actions > **Terraform Apply (infra completa)** > `action=apply`, `trigger_argocd=true`.
 
 Ordem executada: networking, security, data | platform | compute, finops (pode falhar no Academy sem bloquear), relatório de tags, disparo do ArgoCD.
 
-## 3. Imagens (CI/CD)
-Na primeira vez (o overlay ainda aponta para a tag `bootstrap`), dispare os 3 pipelines:
+Ao final, o ArgoCD já sobe, mas os 3 serviços ficam em `ImagePullBackOff`: o ECR acabou de ser criado e está vazio. Isso é esperado e se resolve no passo 3.
+
+## 3. Imagens (CI/CD) - em toda sessão
+O destroy do fim da sessão apaga o ECR junto com as imagens, e em toda sessão o primeiro build precisa acontecer. O workflow `Install ArgoCD` já dispara os 3 pipelines para você, então **não há nada manual aqui**. Acompanhe:
 ```bash
-for s in ngo-service donation-service volunteer-service; do gh workflow run $s.yml -R solidarytech-fiap/solidarytech-app; done
+gh run list -R solidarytech-fiap/solidarytech-app --limit 3    # os 3 ficam verdes em ~6 min
 ```
 Cada pipeline roda testes, lint, SAST, SCA, build, Trivy, push no ECR e commit da nova tag no `solidarytech-deploy`. O ArgoCD faz o deploy.
+
+Pode rodar o pipeline de novo sem commit novo. Se a imagem daquele commit já estiver no ECR, o push é pulado (o repositório é imutável).
 
 ## 4. ArgoCD e plataforma
 O workflow **Install ArgoCD + App-of-Apps** (`solidarytech-deploy`) é disparado pelo passo 2. O resumo dele mostra as URLs.
 ```bash
+export AWS_PROFILE=aws_fiap
 aws eks update-kubeconfig --name solidarytech-eks --region us-east-1
 kubectl get applications -n argocd
 kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d; echo
@@ -73,12 +96,14 @@ aws ssm get-parameter --name /solidarytech/prod/observability/grafana-admin --wi
 
 ## 6. Datadog (semana 7, trial de 14 dias)
 1. Criar a conta trial. Gerar a API key e a Application key.
-2. Guardar no SSM (fora do Terraform, porque persistem entre destroys):
+2. Guardar no SSM (fora do Terraform, porque persistem entre destroys). O `read -s` pede o valor sem exibir e sem gravar no histórico do shell:
 ```bash
-aws ssm put-parameter --name /solidarytech/prod/datadog/api-key --type SecureString --value '<API_KEY>'
-aws ssm put-parameter --name /solidarytech/prod/datadog/app-key --type SecureString --value '<APP_KEY>'
-aws ssm put-parameter --name /solidarytech/prod/datadog/site    --type String       --value 'datadoghq.com'
-aws ssm put-parameter --name /solidarytech/prod/github/webhook-pat --type SecureString --value '<PAT com Actions: write>'
+export AWS_PROFILE=aws_fiap
+read -rsp "Datadog API key: " V && aws ssm put-parameter --name /solidarytech/prod/datadog/api-key --type SecureString --value "$V" --overwrite; echo
+read -rsp "Datadog Application key: " V && aws ssm put-parameter --name /solidarytech/prod/datadog/app-key --type SecureString --value "$V" --overwrite; echo
+read -rsp "GitHub PAT (Actions: write no solidarytech-deploy): " V && aws ssm put-parameter --name /solidarytech/prod/github/webhook-pat --type SecureString --value "$V" --overwrite; echo
+unset V
+aws ssm put-parameter --name /solidarytech/prod/datadog/site --type String --value 'datadoghq.com' --overwrite
 ```
 3. Ativar o exporter Datadog no Collector (GitOps):
 ```bash
@@ -93,7 +118,7 @@ git commit -m "feat(observability): ativa Datadog APM" && git push
 ## 7. Demonstrações
 | Demo | Como |
 |---|---|
-| SLO / alerta / self-healing | `CHAOS_TOKEN=$(aws ssm get-parameter --name /solidarytech/prod/donation/chaos-token --with-decryption --query Parameter.Value --output text) BASE_URL=http://$ING ./scripts/chaos.sh on 0.3 0` |
+| SLO / alerta / self-healing | `./scripts/local/chaos.sh on 0.3 0` (descobre Ingress e token sozinho) |
 | DR (Velero) | `solidarytech-deploy` > Actions > **DR Drill** > `confirm=drill` |
 | Rightsizing | `./scripts/rightsizing-report.sh`, commit no overlay, ArgoCD |
 | Tags | resumo do Terraform Apply e `./scripts/check-tags.sh` |

@@ -113,3 +113,7 @@ output "sqs_queue_url" {
 output "dynamodb_table" {
   value = module.dynamodb.table_name
 }
+
+module "academy_guard" {
+  source = "../../../modules/academy-guard"
+}

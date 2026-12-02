@@ -63,3 +63,7 @@ resource "aws_ssm_parameter" "grafana_admin" {
 output "db_credentials_parameters" {
   value = { for k, v in aws_ssm_parameter.db_credentials : k => v.name }
 }
+
+module "academy_guard" {
+  source = "../../../modules/academy-guard"
+}
