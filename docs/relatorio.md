@@ -67,3 +67,5 @@ Copiar o diagrama e as tabelas de `docs/itsm.md`.
 | Código fornecido não compilava (`go.mod` inválido, imports não usados) | Corrigido; pgx v4 (EOL, CVE sem fix) migrado para v5 |
 | Trial do Datadog de 14 dias | Stack OSS (Prometheus/Grafana/Loki/OTel) nas semanas 1-6; Datadog ativado por GitOps na semana 7 |
 | Créditos limitados | Sem NAT, destroy entre sessões, rightsizing, forecast e budget |
+| SCP do Academy nega `s3:GetBucketObjectLockConfiguration`, e o recurso `aws_s3_bucket` do Terraform (provider 5.x e 6.x) sempre faz essa leitura | Módulo `s3-bucket`: o bucket é criado pela AWS CLI dentro do Terraform (`terraform_data`); versionamento, criptografia, bloqueio público, lifecycle e política continuam declarativos |
+| Laboratório do Academy pode trocar de conta | Nenhum ID de conta fixo: módulo `academy-guard` valida o Arn `voclabs`; nomes derivados da conta ativa |

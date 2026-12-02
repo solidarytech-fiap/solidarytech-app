@@ -1,7 +1,7 @@
 # Bootstrap (executar UMA vez, localmente): cria o bucket do Terraform state.
+#   export AWS_PROFILE=aws_fiap
 #   cd terraform/bootstrap && terraform init && terraform apply
-# State local (terraform.tfstate fica no .gitignore). O bucket recebe as tags
-# FinOps como qualquer outro recurso.
+# State local (terraform.tfstate fica no .gitignore). Guarde-o e nao apague.
 
 terraform {
   required_version = ">= 1.10"
@@ -13,57 +13,42 @@ terraform {
   }
 }
 
+locals {
+  finops_tags = {
+    Project     = "SolidaryTech"
+    Environment = "Production"
+    CostCenter  = "NGO-Core"
+    ManagedBy   = "Terraform"
+    Owner       = "solidarytech-fiap"
+    Repository  = "solidarytech-fiap/solidarytech-app"
+    Layer       = "bootstrap"
+    Service     = "terraform-state"
+  }
+}
+
 provider "aws" {
   region = "us-east-1"
   default_tags {
-    tags = {
-      Project     = "SolidaryTech"
-      Environment = "Production"
-      CostCenter  = "NGO-Core"
-      ManagedBy   = "Terraform"
-      Owner       = "solidarytech-fiap"
-      Repository  = "solidarytech-fiap/solidarytech-app"
-      Layer       = "bootstrap"
-      Service     = "terraform-state"
-    }
+    tags = local.finops_tags
   }
-}
-
-data "aws_caller_identity" "current" {}
-
-resource "aws_s3_bucket" "state" {
-  bucket = "solidarytech-tfstate-${data.aws_caller_identity.current.account_id}"
-}
-
-resource "aws_s3_bucket_versioning" "state" {
-  bucket = aws_s3_bucket.state.id
-  versioning_configuration {
-    status = "Enabled"
-  }
-}
-
-resource "aws_s3_bucket_server_side_encryption_configuration" "state" {
-  bucket = aws_s3_bucket.state.id
-  rule {
-    apply_server_side_encryption_by_default {
-      sse_algorithm = "AES256"
-    }
-  }
-}
-
-resource "aws_s3_bucket_public_access_block" "state" {
-  bucket                  = aws_s3_bucket.state.id
-  block_public_acls       = true
-  block_public_policy     = true
-  ignore_public_acls      = true
-  restrict_public_buckets = true
-}
-
-output "state_bucket" {
-  description = "Use como secret TF_STATE_BUCKET no GitHub"
-  value       = aws_s3_bucket.state.id
 }
 
 module "academy_guard" {
   source = "../modules/academy-guard"
+}
+
+# Modulo compativel com a SCP do Academy (ver modules/s3-bucket/main.tf).
+# Sem lifecycle de expiracao: o state nunca pode expirar.
+module "state_bucket" {
+  source = "../modules/s3-bucket"
+
+  bucket_name   = "solidarytech-tfstate-${module.academy_guard.account_id}"
+  region        = "us-east-1"
+  tags          = local.finops_tags
+  force_destroy = false
+}
+
+output "state_bucket" {
+  description = "Use como secret TF_STATE_BUCKET no GitHub"
+  value       = module.state_bucket.bucket_name
 }

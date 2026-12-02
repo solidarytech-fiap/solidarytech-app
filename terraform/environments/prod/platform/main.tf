@@ -16,15 +16,21 @@ module "ecr" {
   repositories = ["ngo-service", "donation-service", "volunteer-service"]
 }
 
+# Bucket de DR em us-west-2 (Velero + pg_dump). Modulo compativel com a SCP
+# do Academy (ver modules/s3-bucket/main.tf).
 module "backup_bucket" {
-  source    = "../../../modules/s3-backup"
+  source    = "../../../modules/s3-bucket"
   providers = { aws = aws.dr }
 
-  # Nome do bucket global e precisa ser unico. Como pode mudar o laboratorio
+  # Nome do bucket e global e precisa ser unico. Como pode mudar o laboratorio
   # (muda a conta), derivamos de um hash curto da conta ativa. O workflow
-  # 'Install ArgoCD' grava este nome no SSM; o Application do Velero e
-  # parametrizado a partir do SSM, entao o manifesto no Git nao fica fixo.
-  bucket_name = "${var.name}-fiap-dr-backups-${substr(sha256(data.aws_caller_identity.current.account_id), 0, 10)}"
+  # 'Install ArgoCD' le este nome do SSM e parametriza a Application do
+  # Velero, entao o manifesto no Git nao fica fixo.
+  bucket_name     = "${var.name}-fiap-dr-backups-${substr(sha256(data.aws_caller_identity.current.account_id), 0, 10)}"
+  region          = var.dr_region
+  tags            = merge(local.finops_tags, { Service = "disaster-recovery", DRRole = "secondary", Purpose = "disaster-recovery" })
+  expiration_days = 90
+  force_destroy   = true # ambiente academico: destroy entre sessoes
 }
 
 # DR: replica todas as imagens para a regiao secundaria. Se us-east-1 cair,

@@ -20,7 +20,7 @@ Todos expõem `/health` (liveness), `/ready` (readiness, checa a dependência), 
 src/                     microsserviços (+ Dockerfile, testes)
 terraform/
   bootstrap/             bucket do state (1x)
-  modules/               vpc, eks, rds, dynamodb, sqs, ecr, s3-backup
+  modules/               vpc, eks, rds, dynamodb, sqs, ecr, s3-bucket, academy-guard
   environments/prod/     networking, security, data, platform, compute, finops
 .github/workflows/       CI por serviço, reusable-{go,python,docker,gitops,terraform}, terraform-{ci,apply,destroy}, preflight
 scripts/                 smoke/load/chaos, check-tags, rightsizing-report, dr-restore-db

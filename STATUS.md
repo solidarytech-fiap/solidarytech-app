@@ -4,7 +4,7 @@ Atualize a cada sessão do AWS Academy (o ambiente é destruído entre sessões)
 
 | Fase | Status | Evidência coletada |
 |---|---|---|
-| 0. Bootstrap (bucket de state, PAT, org secrets) | [ ] | |
+| 0. Bootstrap (bucket de state, PAT, org secrets) | [x] bucket e 5 secrets; falta GITOPS_TOKEN | bucket `solidarytech-tfstate-142190180974` |
 | 1. Terraform Apply verde (6 camadas) | [ ] | |
 | 2. CI dos 3 serviços verde, imagens no ECR | [ ] | |
 | 3. ArgoCD: todas as Applications Synced/Healthy | [ ] | |
