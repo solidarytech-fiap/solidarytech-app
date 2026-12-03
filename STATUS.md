@@ -16,7 +16,7 @@ Atualize a cada sessão do AWS Academy (o ambiente é destruído entre sessões)
 | 7. pg_dump a cada 15 min no S3 us-west-2 | [x] | `latest.dump` de donation_db e ngo_db no bucket de DR |
 | 8. Rightsizing com dados reais (commit no overlay) | [ ] relatório gerado com 3 h; não aplicado | ver docs/finops.md, seção 2 |
 | 9. Datadog: APM, Service Map, Watchdog, SLOs, monitores | [ ] semana 7 | |
-| 10. JSM + Slack + self-healing ponta a ponta | [~] self-healing validado manualmente; falta JSM/Slack | MTTR da automação ~32 s |
+| 10. JSM + Slack + self-healing ponta a ponta | [~] self-healing validado manualmente (2x); alertas chegando ao Alertmanager; falta JSM/Slack | MTTR da automação 31-32 s |
 | 11. Vídeo gravado | [ ] | |
 | 12. Relatório PDF | [ ] | os números abaixo já estão no docs/relatorio.md |
 
@@ -36,6 +36,17 @@ Estes números ainda não têm print. Refaça as demos com a tela gravando na se
 | DR drill (perda do namespace) | **RTO de 50 s** (32 s apagando, 18 s restaurando); meta do PCN: 30 min | workflow DR Drill |
 | Dados após o drill | preservados (doações continuam no RDS) | `GET /donation/donations` |
 | Destroy | **59 recursos destruídos** em ~12 min; inventário final 0 em tudo, exceto o bucket de state | workflow Terraform Destroy |
+
+## Segunda rodada das demos (03/12/2026, com o Alertmanager funcionando)
+
+| Medida | Valor |
+|---|---|
+| Demo de chaos (30% de erros) | disponibilidade 5m caiu para **70%**, burn rate 1h chegou a **179x** |
+| Alertas disparados | `DonationSLOAvailabilityBurnRate1h` e `ServiceHighErrorRate`, **entregues ao Alertmanager** |
+| Self-healing | **31 s** do disparo ao health check; erros de 10/40 para **0/40** |
+| Resolução automática dos alertas | o de 1 h se resolveu com a janela curta (5 min) limpa; o de 6 h segue ativo até a janela curta de 30 min sair do incidente (comportamento esperado do multi-janela) |
+| Correlação log -> trace | 300 logs de erro com `trace_id` no Loki |
+| DR drill | **RTO de 52 s** (33 s apagando, 19 s restaurando); backup de 227 itens sem erros; 12/12 Applications Healthy e auto-sync reativado; dados preservados no RDS (maior id de doação seguiu de 1651 para 1652) |
 
 ## Problemas encontrados na validação (e corrigidos)
 
