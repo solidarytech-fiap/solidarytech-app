@@ -2,7 +2,7 @@
 
 Atualize a cada sessão do AWS Academy (o ambiente é destruído entre sessões).
 
-**Última validação completa na AWS:** 02/12/2026, conta `142190180974`, laboratório do AWS Academy. Ambiente destruído ao final (ver "Destroy").
+**Última validação completa na AWS:** 03/12/2026 (subida ponto a ponto). Primeira validação: 02/12/2026, conta `142190180974`, laboratório do AWS Academy. Ambiente destruído ao final (ver "Destroy").
 
 | Fase | Status | Evidência coletada |
 |---|---|---|
@@ -12,7 +12,7 @@ Atualize a cada sessão do AWS Academy (o ambiente é destruído entre sessões)
 | 3. ArgoCD: todas as Applications Synced/Healthy | [x] | 12/12 |
 | 4. Smoke test via Ingress | [x] | 8/8 pelo Load Balancer público; dados no RDS, SQS e DynamoDB |
 | 5. Dashboards Grafana com dados (Golden, SLO, FinOps) | [x] | 32/32 painéis com dados (conferido pela API do Grafana) |
-| 6. Velero: backups no S3 us-west-2 + DR Drill com RTO medido | [x] | backups horários no bucket de DR; **drill com RTO de 50 s** |
+| 6. Velero: backups no S3 us-west-2 + DR Drill com RTO medido | [x] | **drill com RTO de 50 s** (backup sob demanda). Os backups horários estavam `PartiallyFailed` até 03/12 (seletor vazio no Schedule); corrigido, backup do Schedule `Completed` 225/225 |
 | 7. pg_dump a cada 15 min no S3 us-west-2 | [x] | `latest.dump` de donation_db e ngo_db no bucket de DR |
 | 8. Rightsizing com dados reais (commit no overlay) | [ ] relatório gerado com 3 h; não aplicado | ver docs/finops.md, seção 2 |
 | 9. Datadog: APM, Service Map, Watchdog, SLOs, monitores | [ ] semana 7 | |
@@ -47,6 +47,9 @@ Estes números ainda não têm print. Refaça as demos com a tela gravando na se
 | `check-tags.sh` acusava 16 recursos fora da política sem estarem | separador `|` no lugar de tab |
 | Alerta de backup ficava disparado para sempre por falhas antigas no histórico | `DRBackupRPOAtRisk`, baseado no tempo desde o último backup bem-sucedido |
 | Painel de 5xx mostrava "No data" quando não havia erros | query devolve 0% sem erros |
+| Schedule horário do Velero com `labelSelector: {}`: o Velero converte para `<none>` e todas as listagens falhavam (backup `PartiallyFailed`, 144 erros) | linha removida; backup do Schedule `Completed` 225/225 |
+| Matcher do Watchdog fora da rota (erro de indentação introduzido na revisão): o operator rejeitava a configuração e o Alertmanager nunca subia | matcher dentro da rota; Alertmanager conectado, 0 alertas além do Watchdog |
+| ServiceMonitor do Grafana com `scrapeTimeout` 30 s maior que o intervalo de 15 s: rejeitado pelo operator | `scrapeTimeout: 10s` |
 | Sessão do Learner Lab encerra sozinha (~4 h) e nega todas as chamadas (`voc-cancel-cred`) | renovar credenciais e rodar `scripts/local/sync-session.sh`; os recursos continuam existindo |
 
 ## Pendências
